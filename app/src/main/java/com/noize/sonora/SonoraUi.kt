@@ -39,6 +39,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -116,6 +117,9 @@ fun SonoraApp(
     var page by remember(settings.defaultTab) { mutableStateOf(if (settings.defaultTab in libraryTabs) "Library" else settings.defaultTab) }
     var libraryTab by remember(settings.defaultTab) { mutableStateOf(if (settings.defaultTab in libraryTabs) settings.defaultTab else "Tracks") }
     var selectedFolder by remember { mutableStateOf("") }
+    var selectedAlbum by remember { mutableStateOf("") }
+    var selectedAlbumTracks by remember { mutableStateOf(emptyList<Track>()) }
+    var selectedArtist by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var nowPlayingOpen by remember { mutableStateOf(false) }
     var isPlaying by remember(player) { mutableStateOf(player?.isPlaying == true) }
@@ -275,9 +279,18 @@ fun SonoraApp(
                         targetState = page,
                         modifier = Modifier.weight(1f),
                         transitionSpec = {
-                            if (settings.reduceMotion) fadeIn(tween(100)) togetherWith fadeOut(tween(80))
-                            else (fadeIn(tween(190)) + slideInHorizontally(tween(230)) { it / 14 }) togetherWith
-                                (fadeOut(tween(130)) + slideOutHorizontally(tween(180)) { -it / 18 })
+                            if (settings.reduceMotion || settings.animationStyle == "Off") androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                            else when (settings.animationStyle) {
+                                "Fade" -> fadeIn(tween(220)) togetherWith fadeOut(tween(170))
+                                "Spring" -> (fadeIn(tween(180)) + slideInHorizontally(androidx.compose.animation.core.spring(stiffness = 420f)) { it / 9 }) togetherWith
+                                    (fadeOut(tween(130)) + slideOutHorizontally(androidx.compose.animation.core.spring(stiffness = 500f)) { -it / 12 })
+                                "Playful" -> (fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.94f, animationSpec = tween(260))) togetherWith
+                                    (fadeOut(tween(140)) + androidx.compose.animation.scaleOut(targetScale = 1.03f, animationSpec = tween(180)))
+                                "Fluid" -> (fadeIn(tween(260)) + slideInHorizontally(tween(320)) { it / 7 }) togetherWith
+                                    (fadeOut(tween(190)) + slideOutHorizontally(tween(240)) { -it / 10 })
+                                else -> (fadeIn(tween(190)) + slideInHorizontally(tween(230)) { it / 14 }) togetherWith
+                                    (fadeOut(tween(130)) + slideOutHorizontally(tween(180)) { -it / 18 })
+                            }
                         },
                         label = "page"
                     ) { selected ->
@@ -287,10 +300,14 @@ fun SonoraApp(
                                 tracks, scanStatus, libraryTab, { libraryTab = it }, search, { search = it }, settings,
                                 playlists, onChooseFolder, onPlay, onAddPlaylistTrack = { trackPicker = it },
                                 onCreatePlaylist = { createPlaylist = true }, onPlayPlaylist = { ids -> onPlay(ids.mapNotNull { id -> tracks.firstOrNull { it.uri == id } }, 0) },
-                                onInfoSearch = { track -> openMusicInfoSearch(context, track) }, onOpenFolder = { selectedFolder = it; page = "Folder" }
+                                onInfoSearch = { track -> openMusicInfoSearch(context, track) }, onOpenFolder = { selectedFolder = it; page = "Folder" },
+                                onOpenArtist = { artist -> selectedArtist = artist; page = "Artist" },
+                                onOpenAlbum = { album, songs -> selectedAlbum = album; selectedAlbumTracks = songs; page = "Album" }
                             )
                             "EQ" -> EqScreen(settings, ::updateSettings)
                             "Folder" -> FolderDetailScreen(selectedFolder, tracks.filter { it.folder == selectedFolder || it.folder.startsWith("$selectedFolder/") }, onBack = { page = "Library"; libraryTab = "Folders" }, onPlay = onPlay)
+                            "Album" -> AlbumDetailScreen(selectedAlbum, selectedAlbumTracks, settings, onBack = { page = "Library"; libraryTab = "Albums" }, onPlay = onPlay, onOpenArtist = { artist -> selectedArtist = artist; page = "Artist" })
+                            "Artist" -> ArtistDetailScreen(selectedArtist, tracks, settings, onBack = { page = "Library"; libraryTab = "Artists" }, onPlay = onPlay, onOpenAlbum = { album, songs -> selectedAlbum = album; selectedAlbumTracks = songs; page = "Album" })
                             "Asset Studio" -> AssetStudioScreen(onBack = { page = "Theme" })
                             "Theme" -> ThemeScreen(settings, ::updateSettings, onOpenAssets = { page = "Asset Studio" })
                             "Settings" -> SettingsScreen(settings, ::updateSettings, scanStatus, tracks.size, LibraryRepository.roots(context), onChooseFolder, onRescanFolder, onForgetFolder, onRescanAll, onRebuildLibrary, onExportData, onImportData, onRescanLyrics, player, onShare = { activeTrack?.let(onShare) }, onShowQueue = { showQueue = true }, onOpenTheme = { page = "Theme" }, onDeletePlaylists = { playlists = emptyMap(); LibraryRepository.deleteAllPlaylists(context) }, onOpenAssets = { page = "Asset Studio" }, allTracks = tracks)
@@ -317,7 +334,7 @@ fun SonoraApp(
                             val selected = if (folderShortcut) page == "Folder" && selectedFolder == name.substringAfter("Folder::") else if (isLibraryShortcut) page == "Library" && libraryTab == targetTab else page == name
                             val navAssetPath = remember(page, settings.navigationTabs) { CustomAssetStore.path(context, "$name icon") }
                             val navAsset by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = navAssetPath) { value = if (navAssetPath.isBlank()) null else withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(navAssetPath) }.getOrNull() } }
-                            NavigationBarItem(selected = selected, onClick = { if (settings.hapticsEnabled) hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); when { folderShortcut -> { selectedFolder = name.substringAfter("Folder::"); page = "Folder" }; isLibraryShortcut || name == "Library" -> { page = "Library"; libraryTab = targetTab }; else -> page = name } }, icon = { if (navAsset != null) Image(navAsset!!.asImageBitmap(), label, Modifier.size(23.dp), contentScale = ContentScale.Fit) else Icon(if (folderShortcut) Icons.Outlined.Folder else icons.getValue(name), label) }, label = { if (settings.showNavigationLabels && settings.navigationStyle != "Icons only") Text(label, fontSize = 10.sp, maxLines = 1) }, alwaysShowLabel = settings.showNavigationLabels && settings.navigationStyle != "Icons only", colors = NavigationBarItemDefaults.colors(indicatorColor = accent.copy(alpha = 0.2f), selectedIconColor = accent, selectedTextColor = accent, unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant))
+                            NavigationBarItem(selected = selected, onClick = { if (settings.hapticsEnabled) hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); when { folderShortcut -> { selectedFolder = name.substringAfter("Folder::"); page = "Folder" }; isLibraryShortcut || name == "Library" -> { page = "Library"; libraryTab = targetTab }; else -> page = name } }, icon = { if (navAsset != null) Image(navAsset!!.asImageBitmap(), label, Modifier.size(23.dp), contentScale = ContentScale.Fit) else ThemedNavigationIcon(if (folderShortcut) Icons.Outlined.Folder else icons.getValue(name), label) }, label = { if (settings.showNavigationLabels && settings.navigationStyle != "Icons only") Text(label, fontSize = 10.sp, maxLines = 1) }, alwaysShowLabel = settings.showNavigationLabels && settings.navigationStyle != "Icons only", colors = NavigationBarItemDefaults.colors(indicatorColor = accent.copy(alpha = 0.2f), selectedIconColor = accent, selectedTextColor = accent, unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant))
                         }
                     }
                 }
@@ -593,7 +610,7 @@ private fun LibraryScreen(
     search: String, onSearch: (String) -> Unit, settings: PlayerSettings, playlists: Map<String, List<String>>,
     onChooseFolder: () -> Unit, onPlay: (List<Track>, Int) -> Unit,
     onAddPlaylistTrack: (Track) -> Unit, onCreatePlaylist: () -> Unit, onPlayPlaylist: (List<String>) -> Unit, onInfoSearch: (Track) -> Unit,
-    onOpenFolder: (String) -> Unit
+    onOpenFolder: (String) -> Unit, onOpenArtist: (String) -> Unit, onOpenAlbum: (String, List<Track>) -> Unit
 ) {
     val tabs = buildList {
         add("Tracks")
@@ -620,9 +637,9 @@ private fun LibraryScreen(
                 LazyColumn(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { Text(if (settings.mainArtistsOnly) "Grouped by album artist" else "Grouped by track artist", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp)) }
                     items(grouped.entries.toList(), key = { it.key }) { (name, songs) ->
-                        Card(onClick = { onPlay(songs, 0) }, colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
+                        Card(onClick = { onOpenArtist(name) }, colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
                             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                ArtistAvatar(name, MaterialTheme.colorScheme.primary, songs.firstOrNull()?.artistImagePath.orEmpty()); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(name, fontWeight = FontWeight.SemiBold); Text("${songs.size} tracks", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }; Icon(Icons.Outlined.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
+                                ArtistAvatar(name, MaterialTheme.colorScheme.primary, songs.firstOrNull()?.artistImagePath.orEmpty()); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(name, fontWeight = FontWeight.SemiBold); Text("${songs.size} tracks · ${songs.map { it.album }.distinct().size} releases", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }; IconButton(onClick = { onPlay(songs, 0) }) { Icon(Icons.Outlined.PlayArrow, "Play $name", tint = MaterialTheme.colorScheme.primary) }; Icon(Icons.Outlined.ChevronRight, "Open artist")
                             }
                         }
                     }
@@ -632,9 +649,9 @@ private fun LibraryScreen(
                 val grouped = filtered.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
                 LazyColumn(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(grouped.entries.toList(), key = { it.key }) { (album, songs) ->
-                        Card(onClick = { onPlay(songs, 0) }, colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
+                        Card(onClick = { onOpenAlbum(album, songs) }, colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                AlbumTile(MaterialTheme.colorScheme.primary, Modifier.size(56.dp), songs.firstOrNull()?.artworkPath.orEmpty()); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(album, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${songs.first().albumArtist} · ${songs.size} tracks", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Icon(Icons.Outlined.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
+                                AlbumTile(MaterialTheme.colorScheme.primary, Modifier.size(56.dp), songs.firstOrNull()?.artworkPath.orEmpty()); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(album, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${songs.firstOrNull()?.albumArtist?.ifBlank { songs.firstOrNull()?.artist.orEmpty() }.orEmpty()} · ${songs.size} tracks", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; IconButton(onClick = { onPlay(songs, 0) }) { Icon(Icons.Outlined.PlayArrow, "Play $album", tint = MaterialTheme.colorScheme.primary) }; Icon(Icons.Outlined.ChevronRight, "Open album")
                             }
                         }
                     }
@@ -669,6 +686,203 @@ private fun LibraryScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AlbumDetailScreen(
+    album: String, tracks: List<Track>, settings: PlayerSettings, onBack: () -> Unit,
+    onPlay: (List<Track>, Int) -> Unit, onOpenArtist: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val artist = tracks.firstOrNull()?.albumArtist?.takeIf { it.isNotBlank() } ?: tracks.firstOrNull()?.artist.orEmpty()
+    var about by remember(album, artist) { mutableStateOf<OnlineMediaRepository.AlbumAbout?>(null) }
+    var loading by remember(album, artist) { mutableStateOf(true) }
+    var lookupMessage by remember(album, artist) { mutableStateOf("") }
+    LaunchedEffect(album, artist) {
+        loading = true
+        lookupMessage = ""
+        try {
+            about = withContext(Dispatchers.IO) { OnlineMediaRepository.fetchAlbumAbout(context, album, artist) }
+            if (about == null) lookupMessage = "No matching public album description was found."
+        } catch (_: Exception) {
+            about = null
+            lookupMessage = "Online album details are unavailable. Your local tags and tracks are still here."
+        } finally {
+            loading = false
+        }
+    }
+    val orderedTracks = remember(tracks) { tracks.sortedWith(compareBy({ it.discNumber.toIntOrNull() ?: 1 }, { it.trackNumber.substringBefore('/').toIntOrNull() ?: Int.MAX_VALUE }, { it.title.lowercase() })) }
+    val contributors = remember(tracks) {
+        tracks.flatMap { listOf(it.albumArtist, it.artist) }
+            .flatMap { it.split(Regex("\\s*[,;&]\\s*")) }
+            .map(String::trim).filter(String::isNotBlank).distinctBy(String::lowercase)
+    }
+    val cover = about?.imagePath?.takeIf(String::isNotBlank) ?: tracks.firstOrNull { it.artworkPath.isNotBlank() }?.artworkPath.orEmpty()
+    val year = tracks.firstNotNullOfOrNull { it.year.takeIf(String::isNotBlank) } ?: "Year not tagged"
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back to albums") }
+            Text("Album", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            IconButton(onClick = { if (orderedTracks.isNotEmpty()) onPlay(orderedTracks, 0) }, enabled = orderedTracks.isNotEmpty()) { Icon(Icons.Outlined.PlayArrow, "Play album", tint = MaterialTheme.colorScheme.primary) }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = sonoraCardShape()) {
+                Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), sonoraSurface()))).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AlbumTile(MaterialTheme.colorScheme.primary, Modifier.size(132.dp), cover)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("ALBUM", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.6.sp)
+                        Text(album, fontWeight = FontWeight.Bold, fontSize = 27.sp, lineHeight = 31.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        TextButton(onClick = { onOpenArtist(artist) }, contentPadding = PaddingValues(0.dp)) {
+                            Text(artist.ifBlank { "Unknown artist" }, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("$year · ${orderedTracks.size} tracks · ${timeLabel(orderedTracks.sumOf { it.durationMs })}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                    }
+                }
+            }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("ABOUT THIS ALBUM", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.4.sp)
+                        when {
+                            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            about != null && about!!.summary.isNotBlank() -> {
+                                Text(about!!.summary, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 19.sp)
+                                if (about!!.pageUrl.isNotBlank()) TextButton(onClick = { openWebPage(context, about!!.pageUrl) }) { Text("Read source: ${about!!.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+                            else -> Text(lookupMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        if (contributors.isNotEmpty()) {
+                            HorizontalDivider()
+                            Text("ARTISTS & CREDITS", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.2.sp)
+                            contributors.forEach { name ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Person, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+                                    Text(name, Modifier.weight(1f).padding(start = 9.dp), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (name.equals(artist, true)) "Album artist" else "Track artist", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("TRACKS", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.4.sp)
+                    TextButton(onClick = { if (orderedTracks.isNotEmpty()) onPlay(orderedTracks, 0) }) { Icon(Icons.Outlined.PlayArrow, null); Text("Play all") }
+                }
+            }
+            itemsIndexed(orderedTracks, key = { _, track -> track.uri }) { index, track ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(track.trackNumber.substringBefore('/').ifBlank { (index + 1).toString() }, Modifier.width(30.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    TrackRow(track, onClick = { onPlay(orderedTracks, index) }, compact = settings.compactLibrary)
+                }
+            }
+            item { Spacer(Modifier.height(20.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ArtistDetailScreen(
+    artist: String, library: List<Track>, settings: PlayerSettings, onBack: () -> Unit,
+    onPlay: (List<Track>, Int) -> Unit, onOpenAlbum: (String, List<Track>) -> Unit
+) {
+    val context = LocalContext.current
+    val tracks = remember(library, artist, settings.mainArtistsOnly) {
+        library.filter { track ->
+            track.artistForTab(settings).equals(artist, true) ||
+                track.albumArtist.equals(artist, true) ||
+                track.artist.split(Regex("\\s*[,;&]\\s*")).any { it.equals(artist, true) }
+        }
+    }
+    var about by remember(artist) { mutableStateOf<OnlineMediaRepository.ArtistAbout?>(null) }
+    var loading by remember(artist) { mutableStateOf(true) }
+    LaunchedEffect(artist) {
+        loading = true
+        try { about = withContext(Dispatchers.IO) { OnlineMediaRepository.fetchArtistAbout(context, artist) } }
+        catch (_: Exception) { about = null }
+        finally { loading = false }
+    }
+    val albums = remember(tracks) { tracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER) }
+    val releases = remember(albums, about) {
+        albums.entries.groupBy { (_, songs) ->
+            val remoteType = about?.releases?.firstOrNull { it.title.equals(songs.firstOrNull()?.album, true) }?.type
+            remoteType ?: when {
+                songs.size <= 3 -> "Singles"
+                songs.size <= 7 -> "EPs"
+                else -> "Albums"
+            }
+        }.toSortedMap(compareBy { type -> when (type) { "Album" -> 0; "Albums" -> 0; "EP" -> 1; "EPs" -> 1; "Single" -> 2; else -> 3 } })
+    }
+    val heroImage = about?.imagePath?.takeIf { it.isNotBlank() }
+        ?: tracks.firstOrNull { it.artistImagePath.isNotBlank() }?.artistImagePath.orEmpty()
+    val image by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = heroImage) {
+        value = heroImage.takeIf(String::isNotBlank)?.let { path -> withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(path) }.getOrNull() } }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back to artists") }
+            Text("Artist", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            IconButton(onClick = { if (tracks.isNotEmpty()) onPlay(tracks, 0) }, enabled = tracks.isNotEmpty()) { Icon(Icons.Outlined.PlayArrow, "Play artist", tint = MaterialTheme.colorScheme.primary) }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item {
+                Box(Modifier.fillMaxWidth().height(220.dp).clip(sonoraCardShape()).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f), MaterialTheme.colorScheme.tertiary.copy(alpha = 0.62f), sonoraSurface())))) {
+                    if (image != null) Image(image!!.asImageBitmap(), "Photo of $artist", Modifier.fillMaxSize().alpha(0.66f), contentScale = ContentScale.Crop)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.76f)))))
+                    Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
+                        Text("ARTIST", color = Color.White.copy(alpha = 0.82f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+                        Text(artist, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 33.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${albums.size} releases · ${tracks.size} songs", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                    }
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("ABOUT", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.4.sp)
+                        when {
+                            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            !about?.summary.isNullOrBlank() -> Text(about!!.summary, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 19.sp)
+                            else -> Text("Artist details are unavailable right now. Your local releases and songs are still available below.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        if (!about?.pageUrl.isNullOrBlank()) TextButton(onClick = { openWebPage(context, about!!.pageUrl) }) { Text("Read artist profile") }
+                    }
+                }
+            }
+            if (tracks.isNotEmpty()) item {
+                FilledTonalButton(onClick = { onPlay(tracks, 0) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.PlayArrow, null); Spacer(Modifier.width(7.dp)); Text("Play songs by $artist", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            releases.forEach { (type, entries) ->
+                item(key = "release-section-$type") {
+                    Text(type.uppercase(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.4.sp)
+                }
+                items(entries, key = { (album, _) -> "artist-release-$type-$album" }) { (album, songs) ->
+                    Card(onClick = { onOpenAlbum(album, songs) }, colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
+                        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AlbumTile(MaterialTheme.colorScheme.primary, Modifier.size(56.dp), songs.firstOrNull()?.artworkPath.orEmpty())
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(album, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val releaseYear = about?.releases?.firstOrNull { it.title.equals(album, true) }?.year
+                                    ?.takeIf(String::isNotBlank) ?: songs.firstOrNull { it.year.isNotBlank() }?.year.orEmpty()
+                                Text(listOfNotNull(releaseYear.takeIf(String::isNotBlank), "${songs.size} ${if (songs.size == 1) "song" else "songs"}").joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            }
+                            Icon(Icons.Outlined.ChevronRight, "Open $album")
+                        }
+                    }
+                }
+            }
+            item { Text("SONGS", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.4.sp) }
+            itemsIndexed(tracks, key = { _, track -> track.uri }) { index, track ->
+                TrackRow(track, onClick = { onPlay(tracks, index) }, compact = settings.compactLibrary)
+            }
+            item { Spacer(Modifier.height(20.dp)) }
         }
     }
 }
@@ -1081,7 +1295,7 @@ private fun SettingsScreen(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         Column(Modifier.fillMaxSize().verticalScroll(settingsScroll).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-            Text(when (section) {
+            val sectionDescription = when (section) {
                 "Library" -> "Folders, organization, and browsing"
                 "Audio" -> "Output routing and signal processing"
                 "Fades" -> "Transitions are opt-in and start at zero"
@@ -1096,7 +1310,34 @@ private fun SettingsScreen(
                 "Playback" -> "Queue, sharing, and player behavior"
                 "Data" -> "Back up settings and playlists"
                 else -> "Technical details shown for the current song"
-            }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            val sectionIcon = when (section) {
+                "Library" -> Icons.Outlined.LibraryMusic
+                "Audio" -> Icons.Outlined.GraphicEq
+                "Fades" -> Icons.Outlined.AutoMode
+                "Artwork" -> Icons.Outlined.Image
+                "Lyrics" -> Icons.Outlined.Lyrics
+                "Discord", "Last.fm" -> Icons.Outlined.MusicNote
+                "Appearance" -> Icons.Outlined.Palette
+                "Navigation" -> Icons.Outlined.Navigation
+                "Music management" -> Icons.Outlined.Tune
+                "Behavior" -> Icons.Outlined.TouchApp
+                "Playback" -> Icons.Outlined.PlayCircle
+                "Data" -> Icons.Outlined.Backup
+                else -> Icons.Outlined.Info
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = sonoraCardShape()) {
+                Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                        Icon(sectionIcon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(section, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(sectionDescription, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             when (section) {
                 "Library" -> {
                     Card(colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
@@ -1212,6 +1453,20 @@ private fun SettingsScreen(
                     ToggleCard("Spin cover as vinyl", "Rotate the current album cover in Now Playing", settings.spinArtworkAsVinyl) { update(settings.copy(spinArtworkAsVinyl = it)) }
                     Text("Peak meter", fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) { listOf("Off", "2D", "3D").forEach { style -> FilterChip(selected = settings.peakMeterStyle == style, onClick = { update(settings.copy(peakMeterStyle = style)) }, label = { Text(style) }) } }
+                    SectionTitle("Motion & playback styling")
+                    Text("Screen transitions", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf("Material 3", "Fluid", "Spring", "Fade", "Playful", "Off").forEach { style ->
+                            FilterChip(selected = settings.animationStyle == style, onClick = { update(settings.copy(animationStyle = style)) }, label = { Text(style) })
+                        }
+                    }
+                    Text("Progress bar", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf("Material 3", "Theme", "Fire", "Bubble wand", "Vinyl groove").forEach { style ->
+                            FilterChip(selected = settings.progressStyle == style, onClick = { update(settings.copy(progressStyle = style)) }, label = { Text(style) })
+                        }
+                    }
+                    Text("Theme uses your visual style and custom progress thumb; Fire and Bubble wand add animated accents.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 16.sp)
                     ToggleCard("Reduce motion", "Disable decorative movement and parallax", settings.reduceMotion) { update(settings.copy(reduceMotion = it, parallax = if (it) false else settings.parallax)) }
                     TuningSlider("Text size", "Scale the full interface", settings.textScale, 0.85f, 1.3f, "${(settings.textScale * 100).roundToInt()}%") { update(settings.copy(textScale = it)) }
                     TuningSlider("Corner radius", "Card corner radius", settings.cornerRadiusDp.toFloat(), 8f, 32f, "${settings.cornerRadiusDp} dp") { update(settings.copy(cornerRadiusDp = it.roundToInt())) }
@@ -1383,6 +1638,12 @@ private fun openMusicInfoSearch(context: Context, track: Track) {
     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
 }
 
+private fun openWebPage(context: Context, url: String) {
+    if (url.startsWith("https://")) {
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+    }
+}
+
 @Composable
 private fun MiniPlayer(track: Track?, player: Player, isPlaying: Boolean, onOpen: () -> Unit) {
     val style = LocalVisualStyle.current
@@ -1410,6 +1671,9 @@ private fun NowPlayingSheet(track: Track?, player: Player?, playing: Boolean, se
     val scope = rememberCoroutineScope()
     var editingTags by remember(track?.uri) { mutableStateOf(false) }
     var immersiveLyrics by remember(track?.uri) { mutableStateOf(settings.immersiveLyrics) }
+    var lyricsExpanded by remember(track?.uri) { mutableStateOf(false) }
+    var artworkToolsExpanded by remember(track?.uri) { mutableStateOf(false) }
+    var technicalInfoExpanded by remember(track?.uri) { mutableStateOf(false) }
     var onlineBusy by remember(track?.uri) { mutableStateOf(false) }
     var onlineStatus by remember(track?.uri) { mutableStateOf("") }
     var peakLevel by remember(player) { mutableFloatStateOf(0f) }
@@ -1472,26 +1736,30 @@ private fun NowPlayingSheet(track: Track?, player: Player?, playing: Boolean, se
         else -> Color(0xFF30263A)
     }
     val sheetRadius = when (style) { "Winamp Classic", "Nothing" -> 7.dp; "Windows Aero", "Fluent" -> 18.dp; "Namida" -> 22.dp; else -> 32.dp }
-    val coverScale = if (style == "Pixel" || style == "Namida") 0.84f else 0.70f
+    val coverScale = if (style == "Pixel" || style == "Namida") 0.68f else 0.62f
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.64f)).clickable(onClick = onClose))
         Column(Modifier.fillMaxWidth().fillMaxHeight(if (style == "Pixel" || style == "Namida") 0.96f else 0.92f).clip(RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius)).background(Brush.verticalGradient(listOf(sheetTop, MaterialTheme.colorScheme.background))).verticalScroll(rememberScrollState()).clickable(interactionSource = null, indication = null) {}) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) { IconButton(onClick = onClose) { Icon(Icons.Outlined.KeyboardArrowDown, null) }; Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Text("NOW PLAYING", fontSize = 9.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("LOCAL FILE", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }; IconButton(onClick = { onShowQueue(); onClose() }) { Icon(Icons.Outlined.MoreHoriz, null) } }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
             if (settings.peakMeterStyle != "Off") PeakMeter(peakLevel, settings.peakMeterStyle, Modifier.fillMaxWidth().padding(horizontal = 24.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (track?.artworkPath?.isNotBlank() == true && settings.spinArtworkAsVinyl) SpinningAlbumTile(MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth(coverScale).aspectRatio(1f), track.artworkPath, playing)
                 else if (track?.artworkPath?.isNotBlank() == true) AlbumTile(MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth(coverScale).aspectRatio(1f), track.artworkPath)
                 else VinylArtwork(Modifier.fillMaxWidth(coverScale).aspectRatio(1f), MaterialTheme.colorScheme.primary, spinning = playing)
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(track?.title ?: player?.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(track?.artist ?: player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Column(Modifier.weight(1f)) {
+                    Text(track?.title ?: player?.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(), fontSize = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track?.artist ?: player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!track?.album.isNullOrBlank()) Text(listOfNotNull(track?.album, track?.year?.takeIf(String::isNotBlank)).joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 IconButton(onClick = { track?.let { toggleFavorite(it, context) { favorites.value = it } } }) { Icon(if (track?.uri in favorites.value) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, null, tint = MaterialTheme.colorScheme.primary) }
                 IconButton(onClick = { track?.let(onShare) }) { Icon(Icons.Outlined.IosShare, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Spacer(Modifier.height(9.dp))
-            TimelineScrubber(position, duration, onSeek = { player?.seekTo(it) }, modifier = Modifier.padding(horizontal = 22.dp))
+            TimelineScrubber(position, duration, onSeek = { player?.seekTo(it) }, modifier = Modifier.padding(horizontal = 22.dp), style = settings.progressStyle, reduceMotion = settings.reduceMotion)
             Row(Modifier.fillMaxWidth().padding(horizontal = 25.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(timeLabel(position), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp); Text(timeLabel(duration), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp) }
             if (style == "Pixel") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp).height(72.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1515,43 +1783,60 @@ private fun NowPlayingSheet(track: Track?, player: Player?, playing: Boolean, se
             if (track != null) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { editingTags = true }, Modifier.weight(1f)) { Icon(Icons.Outlined.Edit, null); Spacer(Modifier.width(6.dp)); Text("Edit library tags") }
-                    OutlinedButton(onClick = { immersiveLyrics = true }, Modifier.weight(1f)) { Icon(Icons.Outlined.Fullscreen, null); Spacer(Modifier.width(5.dp)); Text("Immersive lyrics") }
+                    FilledTonalButton(onClick = { lyricsExpanded = !lyricsExpanded }, Modifier.weight(1f)) { Icon(Icons.Outlined.Lyrics, null); Spacer(Modifier.width(5.dp)); Text(if (lyricsExpanded) "Hide lyrics" else "Lyrics") }
+                    OutlinedButton(onClick = { lyricsExpanded = true; immersiveLyrics = true }, Modifier.weight(1f)) { Icon(Icons.Outlined.Fullscreen, null); Spacer(Modifier.width(5.dp)); Text("Focus mode") }
+                    IconButton(onClick = { editingTags = true }) { Icon(Icons.Outlined.Edit, "Edit library tags") }
                 }
-                Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp), colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("ARTWORK", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { startOnlineTask("Finding cover") { OnlineMediaRepository.downloadArtwork(context, it) } }, Modifier.weight(1f), enabled = !onlineBusy) { Text(if (track.artworkPath.isBlank()) "Get cover" else "Refresh cover") }
-                            OutlinedButton(onClick = { startOnlineTask("Finding artist image") { OnlineMediaRepository.downloadArtistImage(context, it) } }, Modifier.weight(1f), enabled = !onlineBusy) { Text(if (track.artistImagePath.isBlank()) "Artist image" else "Refresh artist") }
+                AnimatedVisibility(artworkToolsExpanded) {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp), colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("ARTWORK", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { startOnlineTask("Finding cover") { OnlineMediaRepository.downloadArtwork(context, it) } }, Modifier.weight(1f), enabled = !onlineBusy) { Text(if (track.artworkPath.isBlank()) "Get cover" else "Refresh cover") }
+                                OutlinedButton(onClick = { startOnlineTask("Finding artist image") { OnlineMediaRepository.downloadArtistImage(context, it) } }, Modifier.weight(1f), enabled = !onlineBusy) { Text(if (track.artistImagePath.isBlank()) "Artist image" else "Refresh artist") }
+                            }
                         }
                     }
                 }
-                Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp), colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) { Text("LYRICS", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp); Text(if (track.syncedLyrics) "Synchronized lyrics" else "Plain lyrics", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp) }
-                            OutlinedButton(onClick = { startOnlineTask("Fetching lyrics") { OnlineMediaRepository.fetchLyrics(context, it, settings.preferSyncedLyrics, force = true, download = settings.autoDownloadLyrics || settings.autoMakeLrcFromDb).track } }, enabled = !onlineBusy && settings.lyricsProvider == "LRCLIB") { Text(if (settings.lyricsProvider != "LRCLIB") "Local only" else if (track.lyricsText.isBlank()) "Find lyrics" else "Refresh") }
+                TextButton(onClick = { artworkToolsExpanded = !artworkToolsExpanded }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Icon(if (artworkToolsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.Image, null)
+                    Spacer(Modifier.width(5.dp)); Text(if (artworkToolsExpanded) "Hide artwork tools" else "Artwork tools")
+                }
+                AnimatedVisibility(lyricsExpanded) {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp), colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text("LYRICS", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp); Text(if (track.syncedLyrics) "Synchronized lyrics" else "Plain lyrics", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp) }
+                                TextButton(onClick = { immersiveLyrics = true }, enabled = track.lyricsText.isNotBlank()) { Icon(Icons.Outlined.CenterFocusStrong, null); Text("Focus") }
+                                OutlinedButton(onClick = { startOnlineTask("Fetching lyrics") { OnlineMediaRepository.fetchLyrics(context, it, settings.preferSyncedLyrics, force = true, download = settings.autoDownloadLyrics || settings.autoMakeLrcFromDb).track } }, enabled = !onlineBusy && settings.lyricsProvider == "LRCLIB") { Text(if (settings.lyricsProvider != "LRCLIB") "Local only" else if (track.lyricsText.isBlank()) "Find" else "Refresh") }
+                            }
+                            if (track.lyricsText.isNotBlank()) Text(track.lyricsText, fontSize = (15f * settings.lyricsFontScale).sp, lineHeight = (23f * settings.lyricsFontScale).sp, modifier = Modifier.fillMaxWidth(), maxLines = 8, overflow = TextOverflow.Ellipsis)
+                            else Text("No lyrics saved for this song yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            if (onlineBusy || onlineStatus.isNotBlank()) Text(onlineStatus, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                         }
-                        if (track.lyricsText.isNotBlank()) Text(track.lyricsText, fontSize = (15f * settings.lyricsFontScale).sp, lineHeight = (23f * settings.lyricsFontScale).sp, modifier = Modifier.fillMaxWidth(), maxLines = if (immersiveLyrics || settings.immersiveLyrics) Int.MAX_VALUE else 10, overflow = TextOverflow.Ellipsis)
-                        else Text("No lyrics saved for this song yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                        if (onlineBusy || onlineStatus.isNotBlank()) Text(onlineStatus, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                     }
                 }
                 if (settings.showTechnicalDetails) {
                     Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp), colors = CardDefaults.cardColors(containerColor = sonoraSurface()), shape = sonoraCardShape()) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("SONG INFO", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
-                            InfoLine("Codec", track.codec.ifBlank { "Unknown" })
-                            InfoLine("Bitrate", if (track.bitrate > 0) "${track.bitrate / 1000} kb/s" else "Unknown")
-                            InfoLine("Sample rate", if (track.sampleRateHz > 0) "${track.sampleRateHz / 1000f} kHz" else "Unknown")
-                            InfoLine("Bit depth", if (track.bitDepth > 0) "${track.bitDepth}-bit" else "Not reported")
-                            InfoLine("Channels", if (track.channelCount > 0) "${track.channelCount}" else "Unknown")
-                            InfoLine("Duration", track.durationLabel())
-                            InfoLine("Album", track.album)
-                            if (track.year.isNotBlank()) InfoLine("Year", track.year)
-                            InfoLine("Folder", track.folder)
-                            if (settings.showFilePath) InfoLine("File URI", track.uri)
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)) {
+                            TextButton(onClick = { technicalInfoExpanded = !technicalInfoExpanded }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Track details", Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+                                Icon(if (technicalInfoExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, "Toggle track details")
+                            }
+                            AnimatedVisibility(technicalInfoExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    InfoLine("Codec", track.codec.ifBlank { "Unknown" })
+                                    InfoLine("Bitrate", if (track.bitrate > 0) "${track.bitrate / 1000} kb/s" else "Unknown")
+                                    InfoLine("Sample rate", if (track.sampleRateHz > 0) "${track.sampleRateHz / 1000f} kHz" else "Unknown")
+                                    InfoLine("Bit depth", if (track.bitDepth > 0) "${track.bitDepth}-bit" else "Not reported")
+                                    InfoLine("Channels", if (track.channelCount > 0) "${track.channelCount}" else "Unknown")
+                                    InfoLine("Duration", track.durationLabel())
+                                    InfoLine("Album", track.album)
+                                    if (track.year.isNotBlank()) InfoLine("Year", track.year)
+                                    InfoLine("Folder", track.folder)
+                                    if (settings.showFilePath) InfoLine("File URI", track.uri)
+                                }
+                            }
                         }
                     }
                 }
@@ -1562,7 +1847,8 @@ private fun NowPlayingSheet(track: Track?, player: Player?, playing: Boolean, se
     if (editingTags && track != null) EditTagsDialog(track, onDismiss = { editingTags = false }, onSave = { updated -> onTrackUpdated(updated.copy(tagsEdited = true)); editingTags = false })
     if (immersiveLyrics) ImmersiveLyricsOverlay(
         track = track, position = position, duration = duration, playing = playing, player = player,
-        timeoutMs = settings.immersiveLyricsTimeoutMs, onClose = { immersiveLyrics = false }, onSeek = { player?.seekTo(it) }
+        timeoutMs = settings.immersiveLyricsTimeoutMs, progressStyle = settings.progressStyle, reduceMotion = settings.reduceMotion,
+        onClose = { immersiveLyrics = false }, onSeek = { player?.seekTo(it) }
     )
 }
 
@@ -1588,7 +1874,7 @@ private fun parseLyrics(raw: String): List<TimedLyricLine> {
 }
 
 @Composable
-private fun ImmersiveLyricsOverlay(track: Track?, position: Long, duration: Long, playing: Boolean, player: Player?, timeoutMs: Int, onClose: () -> Unit, onSeek: (Long) -> Unit) {
+private fun ImmersiveLyricsOverlay(track: Track?, position: Long, duration: Long, playing: Boolean, player: Player?, timeoutMs: Int, progressStyle: String, reduceMotion: Boolean, onClose: () -> Unit, onSeek: (Long) -> Unit) {
     var controlsVisible by remember(track?.uri) { mutableStateOf(true) }
     var activityCount by remember(track?.uri) { mutableIntStateOf(0) }
     val lines = remember(track?.lyricsText) { parseLyrics(track?.lyricsText.orEmpty()) }
@@ -1644,7 +1930,7 @@ private fun ImmersiveLyricsOverlay(track: Track?, position: Long, duration: Long
             AnimatedVisibility(controlsVisible, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) {
                 Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (track?.syncedLyrics == true) "SYNCED LYRICS" else "LYRICS", color = Color.White.copy(alpha = 0.62f), fontSize = 9.sp, letterSpacing = 1.8.sp)
-                    TimelineScrubber(position, duration, onSeek, Modifier.fillMaxWidth().padding(top = 5.dp), light = true)
+                    TimelineScrubber(position, duration, onSeek, Modifier.fillMaxWidth().padding(top = 5.dp), light = true, style = progressStyle, reduceMotion = reduceMotion)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(timeLabel(position), color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
@@ -1661,13 +1947,23 @@ private fun ImmersiveLyricsOverlay(track: Track?, position: Long, duration: Long
 }
 
 @Composable
-private fun TimelineScrubber(position: Long, duration: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier, light: Boolean = false) {
+private fun TimelineScrubber(position: Long, duration: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier, light: Boolean = false, style: String = "Material 3", reduceMotion: Boolean = false) {
     val context = LocalContext.current
     val thumbPath = remember(context) { CustomAssetStore.path(context, "Progress thumb") }
     val thumb by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = thumbPath) { value = if (thumbPath.isBlank()) null else withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(thumbPath) }.getOrNull() } }
     val fraction = if (duration > 0L) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val activeColor = if (light) Color.White else MaterialTheme.colorScheme.primary
+    val accent = if (light) Color.White else MaterialTheme.colorScheme.primary
+    val surfaceColor = MaterialTheme.colorScheme.surface
     val inactiveColor = if (light) Color.White.copy(alpha = 0.3f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+    val displayStyle = if (style == "Theme" && LocalVisualStyle.current in setOf("Frutiger Aero", "Aero")) "Bubble wand" else style
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(reduceMotion, displayStyle) {
+        if (reduceMotion || displayStyle !in setOf("Fire", "Bubble wand")) {
+            phase = 0f
+            return@LaunchedEffect
+        }
+        while (true) { phase = (phase + 0.035f) % 1f; delay(35) }
+    }
     fun seekAt(x: Float, width: Float) { if (duration > 0L && width > 0f) onSeek((duration * (x / width).coerceIn(0f, 1f)).toLong()) }
     Canvas(modifier.fillMaxWidth().height(34.dp)
         .pointerInput(duration) { detectTapGestures { seekAt(it.x, size.width.toFloat()) } }
@@ -1675,11 +1971,46 @@ private fun TimelineScrubber(position: Long, duration: Long, onSeek: (Long) -> U
         val centerY = size.height / 2f
         val start = 2.dp.toPx()
         val end = size.width - 2.dp.toPx()
-        drawLine(inactiveColor, Offset(start, centerY), Offset(end, centerY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-        drawLine(activeColor, Offset(start, centerY), Offset(start + (end - start) * fraction, centerY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
         val cx = start + (end - start) * fraction
-        if (thumb != null) drawIntoCanvas { canvas -> canvas.nativeCanvas.drawBitmap(thumb!!, null, RectF(cx - 12.dp.toPx(), centerY - 12.dp.toPx(), cx + 12.dp.toPx(), centerY + 12.dp.toPx()), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)) }
-        else drawCircle(activeColor, 7.dp.toPx(), Offset(cx, centerY))
+        val trackWidth = if (displayStyle == "Material 3") 4.dp.toPx() else 3.dp.toPx()
+        drawLine(inactiveColor, Offset(start, centerY), Offset(end, centerY), strokeWidth = trackWidth, cap = StrokeCap.Round)
+        when (displayStyle) {
+            "Fire" -> {
+                drawLine(Brush.horizontalGradient(listOf(Color(0xFFFFF176), Color(0xFFFF9800), Color(0xFFF44336))), Offset(start, centerY), Offset(cx, centerY), strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
+                if (!reduceMotion && fraction > 0f) repeat(5) { index ->
+                    val offset = (index / 5f + phase) % 1f
+                    val x = (cx - offset * (cx - start)).coerceAtLeast(start)
+                    val radius = (2.1f + (index % 2) * 1.2f) * density
+                    drawCircle(Color(0xFFFFC857).copy(alpha = 0.45f + 0.4f * offset), radius, Offset(x, centerY - 5.dp.toPx() * offset))
+                }
+                drawCircle(Color(0xFFFF7043), 7.dp.toPx(), Offset(cx, centerY))
+                drawCircle(Color(0xFFFFD180), 3.dp.toPx(), Offset(cx, centerY))
+            }
+            "Bubble wand" -> {
+                drawLine(accent.copy(alpha = 0.62f), Offset(start, centerY), Offset(cx, centerY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                if (fraction > 0f) repeat(7) { index ->
+                    val progress = ((index + 1) / 8f) * fraction
+                    val drift = if (reduceMotion) 0f else phase * 7.dp.toPx()
+                    val radius = (2f + (index % 3) * 1.1f) * density
+                    drawCircle(Color(0xFF91E8F7).copy(alpha = 0.74f), radius, Offset(start + (end - start) * progress, centerY - (index % 3) * 5.dp.toPx() - drift))
+                    drawCircle(Color.White.copy(alpha = 0.9f), radius * 0.28f, Offset(start + (end - start) * progress - radius * 0.3f, centerY - (index % 3) * 5.dp.toPx() - drift - radius * 0.2f))
+                }
+                drawCircle(accent, 6.dp.toPx(), Offset(cx, centerY))
+            }
+            "Vinyl groove" -> {
+                drawLine(accent.copy(alpha = 0.5f), Offset(start, centerY), Offset(cx, centerY), strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.42f), Offset(start, centerY - 1.dp.toPx()), Offset(cx, centerY - 1.dp.toPx()), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(accent, 6.dp.toPx(), Offset(cx, centerY))
+                drawCircle(surfaceColor, 2.dp.toPx(), Offset(cx, centerY))
+            }
+            else -> {
+                val activeColor = if (light) Color.White else accent
+                drawLine(activeColor, Offset(start, centerY), Offset(cx, centerY), strokeWidth = trackWidth, cap = StrokeCap.Round)
+                if (displayStyle == "Theme" && thumb != null) drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawBitmap(thumb!!, null, RectF(cx - 12.dp.toPx(), centerY - 12.dp.toPx(), cx + 12.dp.toPx(), centerY + 12.dp.toPx()), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                } else drawCircle(activeColor, if (displayStyle == "Material 3") 6.dp.toPx() else 5.dp.toPx(), Offset(cx, centerY))
+            }
+        }
     }
 }
 
@@ -1876,6 +2207,43 @@ private fun sonoraSurface(): Color {
 private fun sonoraTrackRowColor(): Color = when (LocalVisualStyle.current) {
     "Pixel", "Material Expressive", "Namida", "Spotify", "YouTube Music", "Winamp Classic" -> sonoraSurface()
     else -> Color.Transparent
+}
+
+@Composable
+private fun ThemedNavigationIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String) {
+    val style = LocalVisualStyle.current
+    val tint = androidx.compose.material3.LocalContentColor.current
+    when (style) {
+        "Frutiger Aero", "Aero" -> {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFFB7FFF2), Color(0xFF39B9CA), Color(0xFF147687)))), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawCircle(Color.White.copy(alpha = 0.32f), size.minDimension * 0.34f, Offset(size.width * 0.34f, size.height * 0.24f))
+                    drawCircle(Color.White.copy(alpha = 0.35f), size.minDimension * 0.41f, style = Stroke(1.dp.toPx()))
+                }
+                Icon(icon, description, tint = Color.White, modifier = Modifier.size(19.dp))
+            }
+        }
+        "Windows Aero", "Fluent" -> {
+            Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.58f), MaterialTheme.colorScheme.primary.copy(alpha = 0.84f), MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f)))), contentAlignment = Alignment.Center) {
+                Icon(icon, description, tint = Color.White, modifier = Modifier.size(19.dp))
+            }
+        }
+        "Winamp Classic" -> {
+            Box(Modifier.size(32.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF11190F)), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    for (index in 0..3) drawLine(Color(0xFFB5F35D).copy(alpha = 0.26f), Offset(size.width * (0.18f + index * 0.2f), size.height * 0.18f), Offset(size.width * (0.18f + index * 0.2f), size.height * 0.82f), 1.dp.toPx())
+                }
+                Icon(icon, description, tint = Color(0xFFB5F35D), modifier = Modifier.size(18.dp))
+            }
+        }
+        "Nothing" -> {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF1A1111)), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) { drawCircle(Color(0xFFFF3B30).copy(alpha = 0.8f), size.minDimension * 0.46f, style = Stroke(1.dp.toPx())) }
+                Icon(icon, description, tint = Color(0xFFFF6B60), modifier = Modifier.size(18.dp))
+            }
+        }
+        else -> Icon(icon, description, tint = tint)
+    }
 }
 
 @Composable
