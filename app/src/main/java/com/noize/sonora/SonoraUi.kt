@@ -85,6 +85,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.*
 
 private val DefaultEqFrequencies = listOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
@@ -1324,6 +1325,7 @@ private fun SettingsScreen(
                 drawLine(scrollbarColor.copy(alpha = 0.6f), Offset(size.width / 2f, top), Offset(size.width / 2f, top + thumbHeight), strokeWidth = size.width, cap = StrokeCap.Round)
             }
         }
+        }
     }
     if (showFolderTabs) {
         val folderNames = allTracks.map { it.folder }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
@@ -1664,15 +1666,15 @@ private fun TimelineScrubber(position: Long, duration: Long, onSeek: (Long) -> U
     val thumbPath = remember(context) { CustomAssetStore.path(context, "Progress thumb") }
     val thumb by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = thumbPath) { value = if (thumbPath.isBlank()) null else withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(thumbPath) }.getOrNull() } }
     val fraction = if (duration > 0L) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val activeColor = if (light) Color.White else MaterialTheme.colorScheme.primary
+    val inactiveColor = if (light) Color.White.copy(alpha = 0.3f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
     fun seekAt(x: Float, width: Float) { if (duration > 0L && width > 0f) onSeek((duration * (x / width).coerceIn(0f, 1f)).toLong()) }
     Canvas(modifier.fillMaxWidth().height(34.dp)
-        .pointerInput(duration) { detectTapGestures { seekAt(it.x, size.width) } }
-        .pointerInput(duration) { detectDragGestures { change, _ -> change.consume(); seekAt(change.position.x, size.width) } }) {
+        .pointerInput(duration) { detectTapGestures { seekAt(it.x, size.width.toFloat()) } }
+        .pointerInput(duration) { detectDragGestures { change, _ -> change.consume(); seekAt(change.position.x, size.width.toFloat()) } }) {
         val centerY = size.height / 2f
         val start = 2.dp.toPx()
         val end = size.width - 2.dp.toPx()
-        val activeColor = if (light) Color.White else MaterialTheme.colorScheme.primary
-        val inactiveColor = if (light) Color.White.copy(alpha = 0.3f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
         drawLine(inactiveColor, Offset(start, centerY), Offset(end, centerY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
         drawLine(activeColor, Offset(start, centerY), Offset(start + (end - start) * fraction, centerY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
         val cx = start + (end - start) * fraction
