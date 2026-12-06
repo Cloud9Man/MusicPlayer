@@ -9,6 +9,8 @@ data class PlayerSettings(
     val accent: Long = 0xFF5269D8,
     val themePreset: String = "Pixel",
     val themeMode: String = "System",
+    val animationStyle: String = "Material 3",
+    val progressStyle: String = "Material 3",
     val dynamicColor: Boolean = true,
     val darkTheme: Boolean = false,
     val textScale: Float = 1f,
@@ -114,6 +116,8 @@ object SettingsStore {
             PlayerSettings(
                 accent = o.optLong("accent", 0xFF5269D8), themePreset = o.optString("themePreset", "Pixel"),
                 themeMode = o.optString("themeMode", "System"), dynamicColor = o.optBoolean("dynamicColor", true),
+                animationStyle = o.optString("animationStyle", "Material 3").takeIf { it in setOf("Material 3", "Fluid", "Spring", "Fade", "Playful", "Off") } ?: "Material 3",
+                progressStyle = o.optString("progressStyle", "Material 3").takeIf { it in setOf("Material 3", "Theme", "Fire", "Bubble wand", "Vinyl groove") } ?: "Material 3",
                 darkTheme = o.optBoolean("darkTheme", false), textScale = o.optDouble("textScale", 1.0).toFloat(),
                 cornerRadiusDp = o.optInt("cornerRadiusDp", 24).coerceIn(8, 32), showNavigationLabels = o.optBoolean("showNavigationLabels", true),
                 compactLibrary = o.optBoolean("compactLibrary", false), mainArtistsOnly = o.optBoolean("mainArtistsOnly", true),
@@ -180,6 +184,7 @@ object SettingsStore {
     fun save(context: Context, settings: PlayerSettings) {
         val o = JSONObject().apply {
             put("accent", settings.accent); put("themePreset", settings.themePreset); put("themeMode", settings.themeMode)
+            put("animationStyle", settings.animationStyle); put("progressStyle", settings.progressStyle)
             put("dynamicColor", settings.dynamicColor); put("darkTheme", settings.darkTheme); put("textScale", settings.textScale)
             put("cornerRadiusDp", settings.cornerRadiusDp); put("showNavigationLabels", settings.showNavigationLabels)
             put("compactLibrary", settings.compactLibrary); put("mainArtistsOnly", settings.mainArtistsOnly)

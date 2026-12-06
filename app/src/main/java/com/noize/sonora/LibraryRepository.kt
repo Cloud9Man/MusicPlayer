@@ -200,7 +200,7 @@ object LibraryRepository {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val existing = cachedAtStart
         val preserved = found.values.map { fresh ->
-            val old = existing.firstOrNull { it.uri == fresh.uri }
+            val old = cachedByUri[fresh.uri]
             if (old == null) fresh else fresh.copy(
                 title = if (old.tagsEdited) old.title else fresh.title,
                 artist = if (old.tagsEdited) old.artist else fresh.artist,

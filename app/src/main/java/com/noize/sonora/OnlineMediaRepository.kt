@@ -7,10 +7,110 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 object OnlineMediaRepository {
     data class DownloadedLyrics(val track: Track, val text: String)
     data class FolderAbout(val subject: String, val summary: String, val pageUrl: String, val releaseDate: String = "")
+    data class AlbumAbout(val title: String, val summary: String, val imagePath: String, val pageUrl: String)
+    data class ArtistRelease(val title: String, val type: String, val year: String)
+    data class ArtistAbout(val summary: String, val imagePath: String, val pageUrl: String, val releases: List<ArtistRelease>)
+    private data class WikiArticle(val title: String, val summary: String, val pageUrl: String, val imageUrl: String)
+
+    private val albumAboutCache = ConcurrentHashMap<String, AlbumAbout>()
+    private val artistAboutCache = ConcurrentHashMap<String, ArtistAbout>()
+
+    fun fetchAlbumAbout(context: Context, album: String, artist: String): AlbumAbout? {
+        val key = "${artist.trim().lowercase()}|${album.trim().lowercase()}"
+        albumAboutCache[key]?.let { return it }
+        val article = fetchWikipediaArticle("$album $artist") ?: return null
+        val imagePath = article.imageUrl.takeIf { it.startsWith("https://") }?.let { imageUrl ->
+            runCatching { downloadEditorialImage(context, imageUrl, "album-$key") }.getOrDefault("")
+        }.orEmpty()
+        return AlbumAbout(article.title, article.summary, imagePath, article.pageUrl).also { albumAboutCache[key] = it }
+    }
+
+    fun fetchArtistAbout(context: Context, artist: String): ArtistAbout? {
+        val key = artist.trim().lowercase()
+        artistAboutCache[key]?.let { return it }
+        val article = fetchWikipediaArticle(artist)
+        val imagePath = article?.imageUrl?.takeIf { it.startsWith("https://") }?.let { imageUrl ->
+            runCatching { downloadEditorialImage(context, imageUrl, "artist-$key") }.getOrDefault("")
+        }.orEmpty()
+        val releases = runCatching { fetchArtistReleases(artist) }.getOrDefault(emptyList())
+        if (article == null && releases.isEmpty()) return null
+        return ArtistAbout(article?.summary.orEmpty(), imagePath, article?.pageUrl.orEmpty(), releases)
+            .also { artistAboutCache[key] = it }
+    }
+
+    private fun fetchWikipediaArticle(search: String): WikiArticle? {
+        val url = Uri.parse("https://en.wikipedia.org/w/api.php").buildUpon()
+            .appendQueryParameter("action", "query")
+            .appendQueryParameter("generator", "search")
+            .appendQueryParameter("gsrsearch", search)
+            .appendQueryParameter("gsrnamespace", "0")
+            .appendQueryParameter("gsrlimit", "1")
+            .appendQueryParameter("prop", "extracts|info|pageimages")
+            .appendQueryParameter("exintro", "1")
+            .appendQueryParameter("explaintext", "1")
+            .appendQueryParameter("inprop", "url")
+            .appendQueryParameter("piprop", "thumbnail")
+            .appendQueryParameter("pithumbsize", "900")
+            .appendQueryParameter("format", "json")
+            .build().toString()
+        val pages = JSONObject(requestText(url, USER_AGENT)).optJSONObject("query")?.optJSONObject("pages") ?: return null
+        val keys = pages.keys()
+        val page = if (keys.hasNext()) pages.optJSONObject(keys.next()) else null
+        val article = page ?: return null
+        val summary = article.optString("extract").trim().take(1400)
+        if (summary.isBlank()) return null
+        return WikiArticle(
+            title = article.optString("title"),
+            summary = summary,
+            pageUrl = article.optString("fullurl"),
+            imageUrl = article.optJSONObject("thumbnail")?.optString("source").orEmpty()
+        )
+    }
+
+    private fun fetchArtistReleases(artist: String): List<ArtistRelease> {
+        val searchUrl = Uri.parse("https://musicbrainz.org/ws/2/artist/").buildUpon()
+            .appendQueryParameter("query", "artist:\"$artist\"")
+            .appendQueryParameter("fmt", "json")
+            .appendQueryParameter("limit", "5")
+            .build().toString()
+        val matches = JSONObject(requestText(searchUrl, USER_AGENT)).optJSONArray("artists") ?: return emptyList()
+        val artistEntry = (0 until matches.length()).mapNotNull(matches::optJSONObject)
+            .maxByOrNull { it.optInt("score") } ?: return emptyList()
+        val artistId = artistEntry.optString("id").takeIf { it.isNotBlank() } ?: return emptyList()
+        val releaseUrl = Uri.parse("https://musicbrainz.org/ws/2/release-group/").buildUpon()
+            .appendQueryParameter("artist", artistId)
+            .appendQueryParameter("fmt", "json")
+            .appendQueryParameter("limit", "100")
+            .build().toString()
+        val groups = JSONObject(requestText(releaseUrl, USER_AGENT)).optJSONArray("release-groups") ?: return emptyList()
+        return (0 until groups.length()).mapNotNull { index ->
+            val group = groups.optJSONObject(index) ?: return@mapNotNull null
+            val primaryType = group.optString("primary-type")
+            val secondaryTypes = group.optJSONArray("secondary-types")
+            val isEp = secondaryTypes != null && (0 until secondaryTypes.length()).any { secondaryTypes.optString(it).equals("EP", true) }
+            val type = when {
+                isEp -> "EP"
+                primaryType.equals("single", true) -> "Single"
+                primaryType.equals("album", true) -> "Album"
+                else -> return@mapNotNull null
+            }
+            ArtistRelease(group.optString("title"), type, group.optString("first-release-date").take(4))
+        }
+    }
+
+    private fun downloadEditorialImage(context: Context, imageUrl: String, key: String): String {
+        val folder = File(context.filesDir, "artwork/editorial").apply { mkdirs() }
+        val file = File(folder, "${id(key)}.img")
+        if (!file.exists() || file.length() == 0L) file.writeBytes(requestBytes(imageUrl, USER_AGENT, 12 * 1024 * 1024))
+        return file.absolutePath
+    }
+
+    private const val USER_AGENT = "Sonora/0.1.0 (Android local music player)"
 
     fun fetchFolderAbout(folderName: String, tracks: List<Track>): FolderAbout? {
         val subject = tracks.groupingBy { it.albumArtist.ifBlank { it.artist } }.eachCount().maxByOrNull { it.value }?.key
